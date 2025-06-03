@@ -1,0 +1,39 @@
+package app
+
+type FocusPanel int
+
+const (
+	FocusStackList FocusPanel = iota
+	FocusDetail
+	FocusLogs
+)
+
+type Overlay int
+
+const (
+	OverlayNone Overlay = iota
+	OverlayHelp
+	OverlayHistory
+	OverlayPrune
+	OverlayEditor
+	OverlayConfirm
+)
+
+// ChangeFocusMsg switches keyboard focus between panels.
+type ChangeFocusMsg struct {
+	Panel FocusPanel
+}
+
+// ThemeToggledMsg signals the theme was changed.
+type ThemeToggledMsg struct{}
+
+// ErrorMsg wraps an error for display in the status bar.
+type ErrorMsg struct {
+	Err     error
+	Context string
+}
+
+// StatusMsg sets a transient message in the status bar.
+type StatusMsg struct {
+	Text string
+}
