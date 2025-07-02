@@ -37,3 +37,16 @@ type ErrorMsg struct {
 type StatusMsg struct {
 	Text string
 }
+
+// StacksLoadedMsg is sent when initial stack discovery completes.
+type StacksLoadedMsg struct {
+	Err error
+}
+
+// StacksChangedMsg is sent when filesystem watcher detects changes.
+type StacksChangedMsg struct{}
+
+// StackSelectedMsg is sent when the selected stack changes.
+type StackSelectedMsg struct {
+	Name string
+}
