@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/nihiluis/dockmeister/internal/docker"
 	"github.com/nihiluis/dockmeister/internal/stack"
 	"github.com/nihiluis/dockmeister/internal/ui"
 )
@@ -26,10 +28,11 @@ type Model struct {
 	stackList ui.StackListModel
 	statusBar ui.StatusBarModel
 
-	stackMgr     *stack.Manager
-	keys         KeyMap
-	ready        bool
-	prevSelected string
+	stackMgr      *stack.Manager
+	composeClient *docker.ComposeClient
+	keys          KeyMap
+	ready         bool
+	prevSelected  string
 }
 
 func New() Model {
@@ -37,12 +40,13 @@ func New() Model {
 	styles := ui.NewStyles(theme)
 
 	return Model{
-		theme:     theme,
-		styles:    styles,
-		stackList: ui.NewStackListModel(&styles),
-		statusBar: ui.NewStatusBarModel(&styles),
-		keys:      DefaultKeyMap(),
-		focus:     FocusStackList,
+		theme:         theme,
+		styles:        styles,
+		stackList:     ui.NewStackListModel(&styles),
+		statusBar:     ui.NewStatusBarModel(&styles),
+		composeClient: docker.NewComposeClient(),
+		keys:          DefaultKeyMap(),
+		focus:         FocusStackList,
 	}
 }
 
@@ -109,6 +113,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case ComposeActionDoneMsg:
+		if msg.Err != nil {
+			m.statusBar.ErrText = fmt.Sprintf("%s %s failed: %v", msg.Action, msg.StackName, msg.Err)
+		} else {
+			m.statusBar.StatusText = fmt.Sprintf("%s %s done (%s)", msg.Action, msg.StackName, msg.Duration)
+			m.statusBar.ErrText = ""
+		}
+		// Reload stacks to refresh container states
+		return m, m.loadStacks()
+
 	case tea.KeyMsg:
 		if m.activeOverlay != OverlayNone {
 			return m.updateOverlay(msg)
@@ -162,6 +176,24 @@ func (m Model) updateKeys(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.stackList.SetStacks(stacks)
 		}
 		return m, nil
+
+	case key.Matches(msg, m.keys.ComposeUp):
+		return m, m.runComposeAction(docker.ActionUp)
+	case key.Matches(msg, m.keys.ComposeDown):
+		return m, m.runComposeAction(docker.ActionDown)
+	case key.Matches(msg, m.keys.ComposeRestart):
+		return m, m.runComposeAction(docker.ActionRestart)
+	case key.Matches(msg, m.keys.ComposePull):
+		return m, m.runComposeAction(docker.ActionPull)
+	case key.Matches(msg, m.keys.ComposeRecreate):
+		return m, m.runComposeAction(docker.ActionRecreate)
+
+	case key.Matches(msg, m.keys.GlobalUp):
+		return m, m.runGlobalAction(docker.ActionUp)
+	case key.Matches(msg, m.keys.GlobalPull):
+		return m, m.runGlobalAction(docker.ActionPull)
+	case key.Matches(msg, m.keys.GlobalDown):
+		return m, m.runGlobalAction(docker.ActionDown)
 	}
 
 	// Delegate to focused panel
@@ -196,6 +228,56 @@ func (m Model) loadStacks() tea.Cmd {
 		_, err := m.stackMgr.LoadStacks(context.Background())
 		return StacksLoadedMsg{Err: err}
 	}
+}
+
+func (m Model) runComposeAction(action docker.ComposeAction) tea.Cmd {
+	s := m.stackList.SelectedStack()
+	if s == nil {
+		return nil
+	}
+	name := s.Name
+	dir := s.Dir
+	client := m.composeClient
+	m.statusBar.StatusText = fmt.Sprintf("%s %s...", action, name)
+
+	return func() tea.Msg {
+		result := client.Run(context.Background(), dir, action)
+		return ComposeActionDoneMsg{
+			StackName: name,
+			Action:    string(result.Action),
+			Output:    result.Output,
+			Err:       result.Err,
+			Duration:  result.Duration.Round(100 * time.Millisecond).String(),
+		}
+	}
+}
+
+func (m Model) runGlobalAction(action docker.ComposeAction) tea.Cmd {
+	if m.stackMgr == nil {
+		return nil
+	}
+	stacks := m.stackMgr.GetStacks()
+	client := m.composeClient
+
+	var cmds []tea.Cmd
+	for _, s := range stacks {
+		if !s.Enabled {
+			continue
+		}
+		name := s.Name
+		dir := s.Dir
+		cmds = append(cmds, func() tea.Msg {
+			result := client.Run(context.Background(), dir, action)
+			return ComposeActionDoneMsg{
+				StackName: name,
+				Action:    string(result.Action),
+				Output:    result.Output,
+				Err:       result.Err,
+				Duration:  result.Duration.Round(100 * time.Millisecond).String(),
+			}
+		})
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *Model) recalcLayout() {

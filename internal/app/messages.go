@@ -50,3 +50,12 @@ type StacksChangedMsg struct{}
 type StackSelectedMsg struct {
 	Name string
 }
+
+// ComposeActionDoneMsg is sent when a compose action completes.
+type ComposeActionDoneMsg struct {
+	StackName string
+	Action    string
+	Output    string
+	Err       error
+	Duration  string
+}
